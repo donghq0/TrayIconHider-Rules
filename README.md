@@ -2,6 +2,8 @@
 
 一个面向 64 位 Windows 10 的托盘图标隐藏器（C# / Rust 双实现）。它只隐藏 Explorer 通知区域中的指定按钮，不结束 Steam、火绒、NVIDIA 等图标所属进程。
 
+> **非官方二次开发分支**：本项目基于 [ChisaJiang/TrayIconHider](https://github.com/ChisaJiang/TrayIconHider)（作者 codeking）修改而来，与原作者没有隶属或背书关系。上游未附许可证，因此本仓库同样**不授予任何开源许可证**；版权归属与授权限制见 [NOTICE.md](NOTICE.md)，改动清单见 [ATTRIBUTION.md](ATTRIBUTION.md)。
+
 ## 下载可执行文件
 
 👉 **GitHub Releases（推荐）**：https://github.com/donghq0/TrayIconHider-Rules/releases/latest
@@ -115,6 +117,15 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 - 没有提供提示文字的按钮会被安全地跳过。
 - Explorer 或目标软件重建图标后，旧按钮句柄不能继续使用；启用自动重应用时，工具会重新扫描并匹配新按钮。
 - 如果 Explorer 已重启，使用本工具托盘菜单的“恢复本次隐藏”，再关闭目标软件并重新启动，或在任务管理器中重新启动“Windows 资源管理器”，即可恢复正常任务栏状态。
+
+## 来源、署名与许可
+
+- 上游项目：**TrayIconHider**，作者 **codeking**（GitHub [@ChisaJiang](https://github.com/ChisaJiang)），仓库 https://github.com/ChisaJiang/TrayIconHider
+- 基线提交：`a0f6696a197387f358d5a0e3e98ca990d268c472`（2026-07-24，"改进托盘图标隐藏器界面与兼容性"）
+- 上游许可证：**未附许可证**（无 `LICENSE` 文件，README 无许可声明），按默认版权规则保留所有权利
+- 本仓库：非官方二次开发分支，不授予任何开源许可证；`MainForm.cs` / `NativeTray.cs` / `Program.cs` / `TrayButton.cs` / `TrayIconHider.ico` / `build-local.ps1` / `docs/安全说明.md` 的原始版本版权归原作者
+- 新增部分：`RuleStore.cs`（规则持久化）与 `rust/` 下全部代码为本分支新增，按 `// [CHANGE]`、`//!` 注释与上游代码区分
+- 完整条款：[NOTICE.md](NOTICE.md)；改动清单：[ATTRIBUTION.md](ATTRIBUTION.md)
 
 ## 贡献与反馈
 

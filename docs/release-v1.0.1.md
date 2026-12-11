@@ -34,3 +34,10 @@
 - 以管理员权限运行的程序的托盘图标通常无法隐藏
 - 强制结束进程（任务管理器 / `taskkill`）会跳过退出恢复逻辑，可能在通知区留下无主的托盘图标
 - 第三方任务栏替代品（如自带托盘区的 dock 类软件）不在支持范围
+
+### 署名与许可
+
+- 上游项目：**TrayIconHider**，作者 **codeking**（GitHub [@ChisaJiang](https://github.com/ChisaJiang)），基线提交 `a0f6696`（2026-07-24）。
+- 本仓库是**非官方二次开发分支**，与原作者无隶属或背书关系。
+- 上游未附许可证，因此本仓库**不授予任何开源许可证**。个人学习与自用不受影响；商业分发或公开再发布前请先取得原作者许可。
+- 详细版权归属、文件级来源与下架请求方式见仓库根目录 [NOTICE.md](https://github.com/donghq0/TrayIconHider-Rules/blob/main/NOTICE.md) 与 [ATTRIBUTION.md](https://github.com/donghq0/TrayIconHider-Rules/blob/main/ATTRIBUTION.md)。
