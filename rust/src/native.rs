@@ -66,6 +66,37 @@ fn find_descendant(root: HWND, class: &str) -> HWND {
     state.found
 }
 
+/// [RUST-FULL] 只读地从 TRAYDATA 固定前缀里找拥有者进程的可执行文件路径。
+/// 复用与图标提取完全相同的偏移范围和 QueryFullProcessImageName 调用。
+fn owner_process_path(data: &[u8; TRAY_DATA_BYTES]) -> String {
+    let step = std::mem::size_of::<isize>();
+    let mut offset = 0usize;
+    while offset + step <= 32 {
+        let bytes: [u8; std::mem::size_of::<isize>()] = data[offset..offset + step].try_into().unwrap();
+        let value = isize::from_ne_bytes(bytes);
+        offset += step;
+        if value == 0 {
+            continue;
+        }
+        let pid = window_pid(value as HWND);
+        if pid == 0 {
+            continue;
+        }
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+        if h == 0 {
+            continue;
+        }
+        let mut buf = [0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size) };
+        unsafe { CloseHandle(h) };
+        if ok != FALSE && size > 0 {
+            return from_wide(&buf[..size as usize]);
+        }
+    }
+    String::new()
+}
+
 /// 只读地从 TRAYDATA 前缀解析拥有者进程名（与 C# TryGetOwnerProcessName 等价）。
 fn owner_process_name(data_pointer: isize, explorer_pid: u32) -> String {
     if data_pointer == 0 || explorer_pid == 0 {
@@ -80,43 +111,93 @@ fn owner_process_name(data_pointer: isize, explorer_pid: u32) -> String {
         if !read_mem(process, data_pointer as *const _, &mut data) {
             String::new()
         } else {
-            let mut name = String::new();
-            let mut offset = 0usize;
-            while offset + std::mem::size_of::<isize>() <= 32 {
-                let bytes: [u8; std::mem::size_of::<isize>()] = data[offset..offset + std::mem::size_of::<isize>()]
-                    .try_into()
-                    .unwrap();
-                let value = isize::from_ne_bytes(bytes);
-                offset += std::mem::size_of::<isize>();
-                if value == 0 {
-                    continue;
-                }
-                let pid = window_pid(value as HWND);
-                if pid == 0 {
-                    continue;
-                }
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-                if h == 0 {
-                    continue;
-                }
-                let mut buf = [0u16; 1024];
-                let mut size = buf.len() as u32;
-                let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size);
-                CloseHandle(h);
-                if ok != FALSE && size > 0 {
-                    let path = from_wide(&buf[..size as usize]);
-                    name = std::path::Path::new(&path)
-                        .file_name()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    break;
-                }
-            }
-            name
+            let path = owner_process_path(&data);
+            std::path::Path::new(&path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
         }
     };
     unsafe { CloseHandle(process) };
     result
+}
+
+/// [RUST-FULL] 只读地读取 TRAYDATA 固定前缀，返回副本。
+fn read_tray_data(data_pointer: isize) -> Option<[u8; TRAY_DATA_BYTES]> {
+    if data_pointer == 0 {
+        return None;
+    }
+    let pid = window_pid(unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), ptr::null()) });
+    if pid == 0 {
+        return None;
+    }
+    let process = unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if process == 0 {
+        return None;
+    }
+    let mut data = [0u8; TRAY_DATA_BYTES];
+    let ok = unsafe { read_mem(process, data_pointer as *const _, &mut data) };
+    unsafe { CloseHandle(process) };
+    if ok { Some(data) } else { None }
+}
+
+/// [RUST-FULL] 从 TRAYDATA 里取图标副本：优先拥有者进程的可执行文件图标，
+/// 再逐个指针大小的候选句柄用 CopyIcon 验证（与 C# TryGetTrayDataIcon 等价）。
+fn tray_data_icon(button: &TrayButton) -> HICON {
+    let Some(data) = read_tray_data(button.data_pointer) else {
+        return 0;
+    };
+    // 可执行文件图标在运行期切换托盘位图时仍稳定，优先使用。
+    let path = owner_process_path(&data);
+    if !path.is_empty() {
+        let file = wide(&path);
+        let mut large: HICON = 0;
+        unsafe {
+            if ExtractIconExW(file.as_ptr(), 0, &mut large, ptr::null_mut(), 1) > 0 && large != 0 {
+                return large; // 调用方负责 DestroyIcon
+            }
+        }
+    }
+    // 逐指针大小候选验证，不信任任何单一硬编码偏移。
+    let step = std::mem::size_of::<isize>();
+    let mut offset = 0usize;
+    while offset + step <= TRAY_DATA_BYTES {
+        let bytes: [u8; std::mem::size_of::<isize>()] = data[offset..offset + step].try_into().unwrap();
+        let value = isize::from_ne_bytes(bytes);
+        if value != 0 {
+            let copied = unsafe { CopyIcon(value as HICON) };
+            if copied != 0 {
+                return copied; // 调用方负责 DestroyIcon
+            }
+        }
+        offset += step;
+    }
+    0
+}
+
+/// [RUST-FULL] 取按钮图标副本，降级链与 C# TryGetIcon 一致：
+/// TRAYDATA 图标 → Explorer 共享 image list。全程只读/复制，不写其他进程内存。
+/// 返回 0 表示无图标；非 0 句柄由调用方负责 DestroyIcon。
+pub fn get_icon(button: &TrayButton) -> HICON {
+    if unsafe { IsWindow(button.toolbar) } == FALSE {
+        return 0;
+    }
+    let icon = tray_data_icon(button);
+    if icon != 0 {
+        return icon;
+    }
+    if button.image_index >= 0 {
+        unsafe {
+            let image_list = SendMessageW(button.toolbar, TB_GETIMAGELIST, 0, 0) as HIMAGELIST;
+            if image_list != 0 {
+                let h = ImageList_GetIcon(image_list, button.image_index, ILD_NORMAL);
+                if h != 0 {
+                    return h;
+                }
+            }
+        }
+    }
+    0
 }
 
 fn read_button_text(toolbar: HWND, process: HANDLE, remote: *mut std::ffi::c_void, id: i32) -> String {

@@ -12,6 +12,9 @@ pub type HMENU = isize;
 pub type HICON = isize;
 pub type HBRUSH = isize;
 pub type HCURSOR = isize;
+// [RUST-FULL] 自绘网格与图标提取所需句柄类型
+pub type HDC = isize;
+pub type HIMAGELIST = isize;
 pub type WPARAM = usize;
 pub type LPARAM = isize;
 pub type LRESULT = isize;
@@ -37,6 +40,46 @@ pub struct RECT {
 pub struct POINT {
     pub x: i32,
     pub y: i32,
+}
+
+// [RUST-FULL] WM_DRAWITEM 的 DRAWITEMSTRUCT（x64 布局），自绘网格按钮用。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DRAWITEMSTRUCT {
+    pub ctl_type: u32,
+    pub ctl_id: u32,
+    pub item_id: u32,
+    pub item_state: u32,
+    pub hwnd_item: HWND,
+    pub hdc: HDC,
+    pub rc_item: RECT,
+    pub item_data: usize,
+}
+impl Default for DRAWITEMSTRUCT {
+    fn default() -> Self { unsafe { std::mem::zeroed() } }
+}
+
+// [RUST-FULL] TOOLINFOW（x64 布局），tooltip 控件注册工具用。
+#[repr(C)]
+pub struct TOOLINFOW {
+    pub cb_size: u32,
+    pub u_flags: u32,
+    pub hwnd: HWND,
+    pub u_id: usize,
+    pub rect: RECT,
+    pub h_instance: HINSTANCE,
+    pub lp_str_text: *const u16,
+    pub l_param: LPARAM,
+}
+impl Default for TOOLINFOW {
+    fn default() -> Self { unsafe { std::mem::zeroed() } }
+}
+
+// [RUST-FULL] INITCOMMONCONTROLSEX，注册 tooltip 等 comctl32 控件类。
+#[repr(C)]
+pub struct INITCOMMONCONTROLSEX {
+    pub dw_size: u32,
+    pub dw_icc: u32,
 }
 
 #[repr(C)]
@@ -109,6 +152,50 @@ pub const WM_SIZE: u32 = 0x0005;
 pub const WM_RBUTTONDOWN: u32 = 0x0204;
 pub const WM_LBUTTONUP: u32 = 0x0202;
 pub const WM_TRAY_USER: u32 = 0x0400 + 1;
+// [RUST-FULL] 自绘与列表框所需消息/样式常量
+pub const WM_DRAWITEM: u32 = 0x002B;
+pub const WM_NOTIFY: u32 = 0x004E;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_SETTEXT: u32 = 0x000C;
+pub const BS_OWNERDRAW: u32 = 0x0000000C;
+pub const ODT_BUTTON: u32 = 4;
+pub const ODS_SELECTED: u32 = 0x0001;
+pub const ODS_DISABLED: u32 = 0x0004;
+pub const ODS_FOCUS: u32 = 0x0010;
+pub const DT_CENTER: u32 = 0x00000001;
+pub const DT_VCENTER: u32 = 0x00000004;
+pub const DT_SINGLELINE: u32 = 0x00000020;
+pub const DT_NOPREFIX: u32 = 0x00000800;
+pub const DT_END_ELLIPSIS: u32 = 0x00008000;
+pub const TRANSPARENT: i32 = 1;
+pub const COLOR_BTNTEXT: i32 = 18;
+pub const COLOR_HIGHLIGHT: i32 = 13;
+pub const COLOR_HIGHLIGHTTEXT: i32 = 14;
+pub const COLOR_GRAYTEXT: i32 = 17;
+// ListBox 样式与消息（规则管理对话框）
+pub const LBS_NOTIFY: u32 = 0x0001;
+pub const LBS_SORT: u32 = 0x0002;
+pub const LBS_STANDARD: u32 = LBS_NOTIFY | LBS_SORT | 0x00200000 | 0x00800000; // WS_VSCROLL|WS_BORDER
+pub const LB_ADDSTRING: u32 = 0x0180;
+pub const LB_INSERTSTRING: u32 = 0x0181;
+pub const LB_DELETESTRING: u32 = 0x0182;
+pub const LB_RESETCONTENT: u32 = 0x0184;
+pub const LB_GETCOUNT: u32 = 0x018B;
+pub const LB_GETCURSEL: u32 = 0x0188;
+pub const LB_GETTEXT: u32 = 0x0189;
+pub const LB_GETTEXTLEN: u32 = 0x018A;
+pub const LB_SETCURSEL: u32 = 0x0186;
+pub const LBN_SELCHANGE: u32 = 1;
+// [RUST-FULL] Tooltip 控件（悬停显示完整名称），类名用字符串 "tooltips_class32"
+pub const TTS_NOPREFIX: u32 = 0x00000002;
+pub const TTS_ALWAYSTIP: u32 = 0x00000001;
+pub const TTF_SUBCLASS: u32 = 0x00000010;
+pub const TTF_IDISHWND: u32 = 0x00000001;
+pub const TTM_ADDTOOLW: u32 = 0x0400 + 50;
+pub const TTM_SETMAXTIPWIDTH: u32 = 0x0400 + 24;
+pub const TTM_ACTIVATE: u32 = 0x0400 + 1;
 pub const GWLP_USERDATA: i32 = -21;
 pub const GWLP_HINSTANCE: i32 = -6;
 pub const SW_SHOW: i32 = 5;
@@ -145,8 +232,14 @@ pub const TPM_RETURNCMD: u32 = 0x0100;
 // 消息框
 pub const MB_OK: u32 = 0x0;
 pub const MB_OKCANCEL: u32 = 0x1;
+pub const MB_YESNOCANCEL: u32 = 0x3; // [RUST-FULL] 是/否/取消
+pub const MB_YESNO: u32 = 0x4;
 pub const MB_ICONINFORMATION: u32 = 0x40;
+pub const MB_ICONQUESTION: u32 = 0x20;
 pub const IDOK: i32 = 1;
+pub const IDCANCEL: i32 = 2;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
 
 // 工具栏消息（与 NativeTray.cs 完全一致）
 pub const TB_BUTTONCOUNT: u32 = 0x0418;
@@ -154,7 +247,13 @@ pub const TB_GETBUTTON: u32 = 0x0417;
 pub const TB_GETBUTTONTEXTW: u32 = 0x044B;
 pub const TB_HIDEBUTTON: u32 = 0x0404;
 pub const TB_AUTOSIZE: u32 = 0x0421;
+pub const TB_GETIMAGELIST: u32 = 0x0431; // [RUST-FULL] 取 Explorer 共享 image list
 pub const TBSTATE_HIDDEN: u8 = 0x08;
+// [RUST-FULL] 图标相关
+pub const ILD_NORMAL: u32 = 0x00000000;
+pub const DI_NORMAL: u32 = 0x0003; // DrawIconEx: 使用掩码并按 alpha 绘制
+pub const IMAGE_ICON: u32 = 1;
+pub const BM_SETIMAGE: u32 = 0x00F7;
 
 // 进程权限
 pub const PROCESS_VM_OPERATION: u32 = 0x0008;
@@ -236,6 +335,23 @@ extern "system" {
     pub fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
     pub fn CheckDlgButton(h_dlg: HWND, n_id_button: i32, u_check: u32) -> BOOL;
     pub fn IsDlgButtonChecked(h_dlg: HWND, n_id_button: i32) -> u32;
+    // [RUST-FULL] DrawIcon / 自绘所需
+    pub fn DrawIconEx(hdc: HDC, x_left: i32, y_top: i32, h_icon: HICON, cx_width: i32, cy_height: i32, istep_if_ani_cur: u32, hbr_flicker_free_draw: HBRUSH, di_flags: u32) -> BOOL;
+    pub fn DrawTextW(hdc: HDC, lp_string: *const u16, n_count: i32, lp_rect: *mut RECT, u_format: u32) -> i32;
+    pub fn FillRect(hdc: HDC, lp_rect: *const RECT, hbr: HBRUSH) -> i32;
+    pub fn GetSysColor(n_index: i32) -> u32;
+    pub fn GetSysColorBrush(n_index: i32) -> HBRUSH;
+    pub fn SetTextColor(hdc: HDC, cr_color: u32) -> u32;
+    pub fn SetBkMode(hdc: HDC, i_bk_mode: i32) -> i32;
+    pub fn GetDC(h_wnd: HWND) -> HDC;
+    pub fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
+    pub fn CopyIcon(h_icon: HICON) -> HICON;
+    pub fn DestroyIcon(h_icon: HICON) -> BOOL;
+    pub fn GetDlgItemTextW(h_dlg: HWND, n_id_dlg_item: i32, lp_out: *mut u16, cch_max: i32) -> i32;
+    pub fn MoveWindow(h_wnd: HWND, x: i32, y: i32, width: i32, height: i32, repaint: BOOL) -> BOOL;
+    pub fn SetFocus(h_wnd: HWND) -> HWND;
+    pub fn GetFocus() -> HWND;
+    pub fn PostMessageW(h_wnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> BOOL;
 }
 
 #[link(name = "kernel32")]
@@ -252,6 +368,26 @@ extern "system" {
 #[link(name = "gdi32")]
 extern "system" {
     pub fn CreateSolidBrush(cr_color: u32) -> HBRUSH;
+    pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    pub fn SelectObject(hdc: HDC, hgdiobj: isize) -> isize;
+    pub fn DeleteDC(hdc: HDC) -> BOOL;
+    pub fn DeleteObject(h_object: isize) -> BOOL;
+}
+
+pub const ICC_TAB_CLASSES: u32 = 0x00000008; // 含 tooltips_class32
+pub const ICC_STANDARD_CLASSES: u32 = 0x00004000;
+
+// [RUST-FULL] comctl32：从 Explorer 共享 image list 取图标副本（不读目标进程）
+#[link(name = "comctl32")]
+extern "system" {
+    pub fn ImageList_GetIcon(himl: HIMAGELIST, i: i32, flags: u32) -> HICON;
+    pub fn InitCommonControlsEx(lp_icce: *const INITCOMMONCONTROLSEX) -> BOOL;
+}
+
+// [RUST-FULL] shell32：从拥有者进程的可执行文件提取图标（图标降级链的一环）
+#[link(name = "shell32")]
+extern "system" {
+    pub fn ExtractIconExW(lpsz_file: *const u16, n_icon_index: i32, phicon_large: *mut HICON, phicon_small: *mut HICON, n_icons: u32) -> u32;
 }
 
 // Shell_NotifyIconW 位于 shell32.dll（用于注册本工具自己的托盘图标，非隐藏目标图标）

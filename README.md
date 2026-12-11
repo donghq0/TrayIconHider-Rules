@@ -9,7 +9,7 @@
 | 文件 | 说明 |
 |---|---|
 | `TrayIconHider-Rules-CSharp.exe` | C# .NET 8 自包含单文件，约 154 MB，双击即用，无需安装 .NET；功能最完整（真实图标预览、规则管理界面） |
-| `TrayIconHider-Rules-Rust.exe` | Rust 原生版，约 1 MB，Windows 10 x64；体积小巧，图标网格为文字标签、规则手工编辑 JSON |
+| `TrayIconHider-Rules-Rust.exe` | Rust 原生版，约 1 MB，Windows 10 x64；体积小巧，功能已对齐 C# 版（真实图标网格 + tooltip、三选确认、规则管理对话框、.lnk 自启） |
 | `README-zh.md` | 中文使用说明 |
 
 两个版本共用配置：`%APPDATA%\TrayIconHider\rules.json` 与 `settings.json`。
