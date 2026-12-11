@@ -59,6 +59,19 @@ impl Default for DRAWITEMSTRUCT {
     fn default() -> Self { unsafe { std::mem::zeroed() } }
 }
 
+// [FIX-ICON] PAINTSTRUCT：主窗口自绘网格时 BeginPaint/EndPaint 用。
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PAINTSTRUCT {
+    pub hdc: HDC,
+    pub f_erase: BOOL,
+    pub rc_paint: RECT,
+    pub f_restore: BOOL,
+    pub f_update: BOOL,
+    pub f_inc_update: BOOL,
+    pub hdc_save: HDC,
+}
+
 // [RUST-FULL] TOOLINFOW（x64 布局），tooltip 控件注册工具用。
 #[repr(C)]
 pub struct TOOLINFOW {
@@ -157,6 +170,8 @@ pub const WM_DRAWITEM: u32 = 0x002B;
 pub const WM_NOTIFY: u32 = 0x004E;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_SETTEXT: u32 = 0x000C;
 pub const BS_OWNERDRAW: u32 = 0x0000000C;
@@ -292,6 +307,8 @@ extern "system" {
     pub fn GetWindowThreadProcessId(hwnd: HWND, lpdw_process_id: *mut u32) -> u32;
     pub fn IsWindow(hwnd: HWND) -> BOOL;
     pub fn SendMessageW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
+    pub fn BeginPaint(hwnd: HWND, lp_paint: *mut PAINTSTRUCT) -> HDC;
+    pub fn EndPaint(hwnd: HWND, lp_paint: *const PAINTSTRUCT) -> BOOL;
     pub fn InvalidateRect(hwnd: HWND, lp_rect: *const RECT, erase: BOOL) -> BOOL;
     pub fn UpdateWindow(hwnd: HWND) -> BOOL;
     pub fn GetWindowRect(hwnd: HWND, lp_rect: *mut RECT) -> BOOL;
@@ -340,6 +357,7 @@ extern "system" {
     pub fn DrawIconEx(hdc: HDC, x_left: i32, y_top: i32, h_icon: HICON, cx_width: i32, cy_height: i32, istep_if_ani_cur: u32, hbr_flicker_free_draw: HBRUSH, di_flags: u32) -> BOOL;
     pub fn DrawTextW(hdc: HDC, lp_string: *const u16, n_count: i32, lp_rect: *mut RECT, u_format: u32) -> i32;
     pub fn FillRect(hdc: HDC, lp_rect: *const RECT, hbr: HBRUSH) -> i32;
+    pub fn FrameRect(hdc: HDC, lp_rect: *const RECT, hbr: HBRUSH) -> i32;
     pub fn GetSysColor(n_index: i32) -> u32;
     pub fn GetSysColorBrush(n_index: i32) -> HBRUSH;
     pub fn SetTextColor(hdc: HDC, cr_color: u32) -> u32;

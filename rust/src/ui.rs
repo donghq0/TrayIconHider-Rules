@@ -122,28 +122,19 @@ fn rebuild_tooltips(state: &mut AppState, instance: HINSTANCE) {
     }
 }
 
-fn rebuild_grid(state: &mut AppState, instance: HINSTANCE) {
-    // 先销毁旧网格按钮与图标
-    for id in ID_GRID_BASE..ID_GRID_MAX {
-        let h = unsafe { GetDlgItem(state.hwnd, id as i32) };
-        if h != NULL {
-            unsafe { DestroyWindow(h) };
-        }
-    }
+fn rebuild_grid(state: &mut AppState, _instance: HINSTANCE) {
+    // [FIX-ICON] 不再创建 BS_OWNERDRAW 子按钮：该机制在本环境不会向父窗口发送
+    // WM_DRAWITEM，导致网格永远空白。改为把网格数据存入 state.grid，由主窗口
+    // 在 WM_PAINT 里统一自绘（见 paint_grid），点击用坐标命中检测（见 wnd_proc）。
     clear_grid_icons(state);
 
     let mut sorted: Vec<TrayButton> = state.buttons.clone();
     sorted.sort_by(|a, b| a.area.cmp(&b.area).then(a.display_text().cmp(&b.display_text())));
 
-    for (i, btn) in sorted.into_iter().enumerate() {
-        if i as u16 >= ID_GRID_MAX - ID_GRID_BASE {
+    for btn in sorted.into_iter() {
+        if state.grid.len() >= (ID_GRID_MAX - ID_GRID_BASE) as usize {
             break;
         }
-        let row = (i as i32) / 7;
-        let col = (i as i32) % 7;
-        let x = 12 + col * 104;
-        let y = 56 + row * 56;
-
         // [RUST-FULL] 取图标副本（只读/复制），失败时 icon=0 由自绘逻辑画占位方块。
         let icon = native::get_icon(&btn);
         // [RUST-FULL] tooltip 文本：完整名称 + 区域 + 进程名
@@ -153,83 +144,68 @@ fn rebuild_grid(state: &mut AppState, instance: HINSTANCE) {
             format!("{}\n区域：{}\n进程：{}", btn.display_text(), btn.area, btn.process_name)
         };
         let tip = wide(&tip_text);
-
-        unsafe {
-            let h = CreateWindowExW(
-                0,
-                wide("BUTTON").as_ptr(),
-                ptr::null(),
-                WS_VISIBLE | WS_CHILD | BS_OWNERDRAW, // [RUST-FULL] 自绘按钮
-                x, y, 98, 52,
-                state.hwnd,
-                (ID_GRID_BASE as i32 + i as i32) as HMENU,
-                instance,
-                ptr::null(),
-            );
-            let _ = h;
-        }
         state.grid.push(GridItem { btn, icon, tip });
     }
-    rebuild_tooltips(state, instance);
+    // [FIX-ICON] 触发主窗口重绘，paint_grid 会把图标/文字画出来。
+    unsafe {
+        InvalidateRect(state.hwnd, ptr::null(), TRUE);
+        UpdateWindow(state.hwnd);
+    }
 }
 
-/// [RUST-FULL] WM_DRAWITEM：画图标 + 勾选态 + 名称；隐藏项整体置灰。
-unsafe fn draw_grid_item(state: &AppState, di: *const DRAWITEMSTRUCT) {
-    let di = &*di;
-    let index = di.ctl_id as isize - ID_GRID_BASE as isize;
-    if index < 0 || index as usize >= state.grid.len() {
-        return;
+/// [FIX-ICON] 网格格子尺寸与布局（ WM_PAINT 自绘 + 点击命中共用）。
+const CELL_W: i32 = 98;
+const CELL_H: i32 = 52;
+const CELL_GAP_X: i32 = 104;
+const CELL_GAP_Y: i32 = 56;
+const GRID_X: i32 = 12;
+const GRID_Y: i32 = 56;
+const GRID_COLS: i32 = 7;
+
+/// 由格子索引算屏幕（客户区）矩形。
+fn cell_rect(index: usize) -> RECT {
+    let row = (index as i32) / GRID_COLS;
+    let col = (index as i32) % GRID_COLS;
+    let x = GRID_X + col * CELL_GAP_X;
+    let y = GRID_Y + row * CELL_GAP_Y;
+    RECT { left: x, top: y, right: x + CELL_W, bottom: y + CELL_H }
+}
+
+/// [FIX-ICON] 在主窗口 WM_PAINT 里直接绘制整个图标网格：图标 + 勾选态 + 名称。
+/// 完全自控，不依赖 BS_OWNERDRAW 子按钮的 WM_DRAWITEM 通知。
+unsafe fn paint_grid(state: &AppState, hdc: HDC) {
+    SetBkMode(hdc, TRANSPARENT);
+    for (index, item) in state.grid.iter().enumerate() {
+        let rc = cell_rect(index);
+        let hidden = item.btn.is_hidden;
+        let mark = if hidden { "[ ] " } else { "[x] " };
+
+        // 格子背景（浅色边框区分各格）
+        let bg = RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.bottom };
+        FillRect(hdc, &bg, GetSysColorBrush(COLOR_WINDOW as i32));
+        let border = CreateSolidBrush(0x00D0D0D0);
+        FrameRect(hdc, &bg, border);
+        let _ = DeleteObject(border as isize);
+
+        SetTextColor(hdc, if hidden { GetSysColor(COLOR_GRAYTEXT) } else { GetSysColor(COLOR_BTNTEXT) });
+
+        // 图标 32x32
+        if item.icon != 0 {
+            DrawIconEx(hdc, rc.left + 2, rc.top + 2, item.icon, 32, 32, 0, 0, DI_NORMAL);
+        } else {
+            let ph = RECT { left: rc.left + 2, top: rc.top + 2, right: rc.left + 34, bottom: rc.top + 34 };
+            FillRect(hdc, &ph, GetSysColorBrush(COLOR_GRAYTEXT));
+        }
+
+        // 名称（图标右侧，单行省略）
+        let mut text_rect = RECT {
+            left: rc.left + 36, top: rc.top + 2, right: rc.right - 2, bottom: rc.bottom - 2,
+        };
+        let caption = format!("{}{}", mark, item.btn.display_text());
+        let cap = wide(&caption);
+        DrawTextW(hdc, cap.as_ptr(), -1, &mut text_rect,
+            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
-    let item = &state.grid[index as usize];
-    let rc = di.rc_item;
-    let selected = (di.item_state & ODS_SELECTED) != 0;
-
-    // 背景：选中高亮，否则窗口色
-    let brush = if selected {
-        GetSysColorBrush(COLOR_HIGHLIGHT)
-    } else {
-        GetSysColorBrush(COLOR_WINDOW as i32)
-    };
-    FillRect(di.hdc, &rc, brush);
-
-    // 勾选框文字（[x] 可见 / [ ] 隐藏），隐藏项用灰字
-    let hidden = item.btn.is_hidden;
-    let mark = if hidden { "[ ] " } else { "[x] " };
-    SetBkMode(di.hdc, TRANSPARENT);
-    let text_color = if hidden {
-        GetSysColor(COLOR_GRAYTEXT)
-    } else if selected {
-        GetSysColor(COLOR_HIGHLIGHTTEXT)
-    } else {
-        GetSysColor(COLOR_BTNTEXT)
-    };
-    SetTextColor(di.hdc, text_color);
-
-    // 图标 32x32（TRAYDATA/进程 exe 图标），置灰由文字色体现，图标保持原样
-    if item.icon != 0 {
-        DrawIconEx(di.hdc, rc.left + 2, rc.top + 2, item.icon, 32, 32, 0, 0, DI_NORMAL);
-    } else {
-        // 无图标时画一个占位方框
-        let placeholder = RECT { left: rc.left + 2, top: rc.top + 2, right: rc.left + 34, bottom: rc.top + 34 };
-        FillRect(di.hdc, &placeholder, GetSysColorBrush(COLOR_GRAYTEXT));
-    }
-
-    // 名称（单行、垂直居中、超长省略），显示在图标右侧
-    let mut text_rect = RECT {
-        left: rc.left + 36,
-        top: rc.top + 2,
-        right: rc.right - 2,
-        bottom: rc.bottom - 2,
-    };
-    let caption = format!("{}{}", mark, item.btn.display_text());
-    let cap = wide(&caption);
-    DrawTextW(
-        di.hdc,
-        cap.as_ptr(),
-        -1,
-        &mut text_rect,
-        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-    );
 }
 
 fn apply_rules(state: &mut AppState) -> i32 {
@@ -428,7 +404,7 @@ unsafe fn show_rule_manager(state: &mut AppState, instance: HINSTANCE) {
         h_instance: instance,
         h_icon: LoadIconW(0, IDI_APPLICATION),
         h_cursor: LoadCursorW(0, IDC_ARROW),
-        hbr_background: CreateSolidBrush(COLOR_WINDOW as u32),
+        hbr_background: CreateSolidBrush(GetSysColor(COLOR_WINDOW as i32)),
         lpsz_menu_name: ptr::null(),
         lpsz_class_name: class_name.as_ptr(),
         h_icon_sm: LoadIconW(0, IDI_APPLICATION),
@@ -558,9 +534,34 @@ unsafe extern "system" fn wnd_proc(
             }
             return 0;
         }
-        // [RUST-FULL] 自绘网格按钮
-        WM_DRAWITEM => {
-            draw_grid_item(state, lparam as *const DRAWITEMSTRUCT);
+        // [FIX-ICON] 主窗口自绘图标网格（不再依赖 BS_OWNERDRAW 子按钮）。
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            paint_grid(state, hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        WM_ERASEBKGND => {
+            // 我们自己画背景，避免系统擦除导致闪烁。
+            return 1;
+        }
+        // [FIX-ICON] 坐标命中检测：点击某个格子切换其隐藏状态。
+        WM_LBUTTONDOWN => {
+            let x = (lparam as u32 & 0xffff) as i16 as i32;
+            let y = ((lparam >> 16) as u32 & 0xffff) as i16 as i32;
+            let col = (x - GRID_X) / CELL_GAP_X;
+            let row = (y - GRID_Y) / CELL_GAP_Y;
+            if col >= 0 && col < GRID_COLS && row >= 0 {
+                let index = (row * GRID_COLS + col) as usize;
+                let in_x = (x - GRID_X) - col * CELL_GAP_X;
+                let in_y = (y - GRID_Y) - row * CELL_GAP_Y;
+                if index < state.grid.len() && in_x >= 0 && in_x < CELL_W && in_y >= 0 && in_y < CELL_H {
+                    let id = ID_GRID_BASE + index as u16;
+                    let instance = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as HINSTANCE;
+                    toggle_grid_item(state, id, instance);
+                }
+            }
             return 0;
         }
         WM_TIMER => {
@@ -652,7 +653,7 @@ pub fn run() -> Result<(), String> {
         h_instance: instance,
         h_icon: unsafe { LoadIconW(instance, IDI_APPLICATION) },
         h_cursor: unsafe { LoadCursorW(0, IDC_ARROW) },
-        hbr_background: unsafe { CreateSolidBrush(COLOR_WINDOW as u32) },
+        hbr_background: unsafe { CreateSolidBrush(GetSysColor(COLOR_WINDOW as i32)) },
         lpsz_menu_name: ptr::null(),
         lpsz_class_name: class_name.as_ptr(),
         h_icon_sm: unsafe { LoadIconW(instance, IDI_APPLICATION) },
