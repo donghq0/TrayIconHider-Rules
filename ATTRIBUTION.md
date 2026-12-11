@@ -17,5 +17,6 @@
 4. 恢复增强：托盘菜单“恢复全部并清除规则”；退出是否恢复可配置。
 5. 可选开机自启：当前用户启动文件夹 .lnk，默认关闭。
 6. 更名：程序集名/exe/窗口标题改为 TrayIconHider-Rules。
+7. Rust 重写版（`rust/` 子目录）：相同安全边界与配置格式，原生 Win32 GUI；与 C# 版共用 rules.json/settings.json。差异见 `rust/README.md`。
 
-所有改动在源码中以 `// [CHANGE]` 注释标明。
+C# 版所有改动以 `// [CHANGE]` 注释标明；Rust 版以 `//!`/`// [RUST]` 注释标明。

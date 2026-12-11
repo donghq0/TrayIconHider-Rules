@@ -6,6 +6,8 @@ publish/
 dist/
 *.pdb
 *.nupkg
+# Rust 构建中间产物（保留 rust/bin/ 下交付用 exe）
+rust/target/
 
 # Visual Studio / IDE state
 .vs/

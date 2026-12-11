@@ -1,0 +1,19 @@
+[package]
+name = "trayiconhider-rules-rs"
+version = "0.1.0"
+edition = "2021"
+authors = ["donghq0"]
+description = "TrayIconHider-Rules 的 Rust 重写版：Win32 托盘按钮枚举/隐藏 + 规则持久化 + 启动自动隐藏"
+
+[[bin]]
+name = "TrayIconHider-Rules"
+path = "src/main.rs"
+
+[dependencies]
+# [RUST] Win32 调用采用 src/win32.rs 中的手写 FFI 声明，不依赖 windows crate。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+strip = true
