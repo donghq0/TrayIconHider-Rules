@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>TrayIconHider.ico</ApplicationIcon>
+    <!-- [RENAME] 程序集名改为 TrayIconHider-Rules，exe 输出随之更名；RootNamespace 保持不变以减少改动风险 -->
+    <AssemblyName>TrayIconHider-Rules</AssemblyName>
+    <RootNamespace>TrayIconHider</RootNamespace>
+  </PropertyGroup>
+</Project>

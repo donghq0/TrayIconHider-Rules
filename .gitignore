@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+build/
+publish/
+dist/
+*.pdb
+*.nupkg
+
+# Visual Studio / IDE state
+.vs/
+.idea/
+*.user
+*.suo
+*.csproj.user
+*.sln.docstates
+
+# Local logs and OS metadata
+*.log
+Thumbs.db
+.DS_Store
