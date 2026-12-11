@@ -8,6 +8,9 @@ dist/
 *.nupkg
 # Rust 构建中间产物（保留 rust/bin/ 下交付用 exe）
 rust/target/
+# 例外：允许 rust/bin/ 下的交付 exe 入库（约 1MB；C# 版 154MB exe 因 GitHub 单文件限制不入 git）
+!rust/bin/
+!rust/bin/*.exe
 
 # Visual Studio / IDE state
 .vs/
