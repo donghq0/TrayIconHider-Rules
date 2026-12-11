@@ -1,6 +1,18 @@
-# TrayIconHider
+# TrayIconHider-Rules
 
-一个面向 64 位 Windows 10 的临时托盘图标隐藏器。它只隐藏 Explorer 通知区域中的指定按钮，不结束 Steam、火绒、NVIDIA 等图标所属进程。
+一个面向 64 位 Windows 10 的托盘图标隐藏器（C# / Rust 双实现）。它只隐藏 Explorer 通知区域中的指定按钮，不结束 Steam、火绒、NVIDIA 等图标所属进程。
+
+## 下载可执行文件
+
+👉 **GitHub Releases（推荐）**：https://github.com/donghq0/TrayIconHider-Rules/releases/latest
+
+| 文件 | 说明 |
+|---|---|
+| `TrayIconHider-Rules-CSharp.exe` | C# .NET 8 自包含单文件，约 154 MB，双击即用，无需安装 .NET；功能最完整（真实图标预览、规则管理界面） |
+| `TrayIconHider-Rules-Rust.exe` | Rust 原生版，约 1 MB，Windows 10 x64；体积小巧，图标网格为文字标签、规则手工编辑 JSON |
+| `README-zh.md` | 中文使用说明 |
+
+两个版本共用配置：`%APPDATA%\TrayIconHider\rules.json` 与 `settings.json`。
 
 ## 功能
 
