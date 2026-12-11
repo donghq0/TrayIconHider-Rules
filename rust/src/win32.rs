@@ -235,6 +235,7 @@ pub const MB_OKCANCEL: u32 = 0x1;
 pub const MB_YESNOCANCEL: u32 = 0x3; // [RUST-FULL] 是/否/取消
 pub const MB_YESNO: u32 = 0x4;
 pub const MB_ICONINFORMATION: u32 = 0x40;
+pub const MB_ICONERROR: u32 = 0x10;
 pub const MB_ICONQUESTION: u32 = 0x20;
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
