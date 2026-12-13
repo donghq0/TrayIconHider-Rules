@@ -10,11 +10,21 @@
 
 | 文件 | 说明 |
 |---|---|
+| `TrayIconHider-Launcher.exe` | **智能启动器（推荐）**，约 0.5 MB，原生程序无需 .NET。双击后检测本机是否已装 .NET 8 桌面运行时：已装则自动启动内嵌的轻量 C# 版（约 212 KB），未装则弹窗引导安装运行时或下载其他版本 |
 | `TrayIconHider-Rules-CSharp.exe` | C# .NET 8 自包含单文件，约 154 MB，双击即用，无需安装 .NET；功能最完整（真实图标预览、规则管理界面） |
 | `TrayIconHider-Rules-Rust.exe` | Rust 原生版，约 1 MB，Windows 10 x64；体积小巧，功能已对齐 C# 版（真实图标网格 + tooltip、三选确认、规则管理对话框、.lnk 自启） |
 | `README-zh.md` | 中文使用说明 |
 
-两个版本共用配置：`%APPDATA%\TrayIconHider\rules.json` 与 `settings.json`。
+三个版本共用配置：`%APPDATA%\TrayIconHider\rules.json` 与 `settings.json`。
+
+### 智能启动器说明
+
+`TrayIconHider-Launcher.exe` 是一个不依赖 .NET 的原生启动器，用来兼顾"体积小"和"免安装"：
+
+- **已装 .NET 8 桌面运行时**：把内嵌的轻量 C# 版释放到 `%APPDATA%\TrayIconHider\fw\`（约 212 KB）并启动，功能与完整版一致，不必下载 154 MB。
+- **未装运行时**：弹出对话框，三个选项——安装 .NET 8 桌面运行时（推荐）、下载 Rust 版（约 1 MB）、下载 C# 完整版（约 154 MB）；另附 Releases 页面入口，应对下载链接打不开的情况。
+
+轻量版文件放在 `%APPDATA%\TrayIconHider\fw\`，更新启动器后会自动覆盖为内嵌的新版本。
 
 ## 功能
 
@@ -100,7 +110,18 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 .\build-local.ps1
 ```
 
-输出为 `build\TrayIconHider-Rules.exe`。构建脚本只编译，不启动程序，并会把 `TrayIconHider.ico` 嵌入 EXE。`build/`、`bin/`、`obj/` 和 `publish/` 已加入 `.gitignore`，不应提交生成物。
+输出为 `build\TrayIconHider-Rules.exe`。构建脚本只编译，不启动程序，并会把 `TrayIconHider.ico` 嵌入 EXE。`build/`、`bin/`、`obj/`、`publish/` 和 `launcher/target/` 已加入 `.gitignore`，不应提交生成物。
+
+### 构建智能启动器
+
+启动器用 Rust 编译，会内嵌上面 `dotnet build -c Release` 生成的 4 个框架依赖版文件（exe / dll / deps.json / runtimeconfig.json），所以**必须先执行 `dotnet build -c Release` 再编译启动器**：
+
+```powershell
+cd launcher
+cargo build --release
+```
+
+产出 `launcher\target\release\TrayIconHider-Launcher.exe`（约 0.5 MB）。更新 C# 代码后重新 `dotnet build` 并重新编译启动器，内嵌的轻量版会自动更新。
 
 如果旧版本仍在运行导致 EXE 被占用，可先生成临时文件验证：
 

@@ -19,6 +19,7 @@ pub type WPARAM = usize;
 pub type LPARAM = isize;
 pub type LRESULT = isize;
 pub type BOOL = i32;
+pub type DPI_AWARENESS_CONTEXT = isize;
 pub type WNDENUMPROC = unsafe extern "system" fn(HWND, LPARAM) -> BOOL;
 pub type WNDPROC = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
@@ -182,6 +183,7 @@ pub const ODS_FOCUS: u32 = 0x0010;
 pub const DT_CENTER: u32 = 0x00000001;
 pub const DT_VCENTER: u32 = 0x00000004;
 pub const DT_SINGLELINE: u32 = 0x00000020;
+pub const DT_WORDBREAK: u32 = 0x00000002;
 pub const DT_NOPREFIX: u32 = 0x00000800;
 pub const DT_END_ELLIPSIS: u32 = 0x00008000;
 pub const TRANSPARENT: i32 = 1;
@@ -217,6 +219,8 @@ pub const SW_SHOW: i32 = 5;
 pub const IDI_APPLICATION: *const u16 = 32512usize as *const u16;
 pub const IDC_ARROW: *const u16 = 32512usize as *const u16;
 pub const COLOR_WINDOW: u32 = 5;
+/// [DPI] 与 WinForms 版一致使用物理像素，避免 150% 缩放下控件被放大错位。
+pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT = -4;
 
 // Button 样式
 pub const BS_PUSHBUTTON: u32 = 0x00000000;
@@ -252,6 +256,8 @@ pub const MB_YESNO: u32 = 0x4;
 pub const MB_ICONINFORMATION: u32 = 0x40;
 pub const MB_ICONERROR: u32 = 0x10;
 pub const MB_ICONQUESTION: u32 = 0x20;
+pub const MB_ICONWARNING: u32 = 0x30;
+pub const MB_DEFBUTTON2: u32 = 0x100;
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
 pub const IDYES: i32 = 6;
@@ -263,13 +269,44 @@ pub const TB_GETBUTTON: u32 = 0x0417;
 pub const TB_GETBUTTONTEXTW: u32 = 0x044B;
 pub const TB_HIDEBUTTON: u32 = 0x0404;
 pub const TB_AUTOSIZE: u32 = 0x0421;
+/// [DEL-FIX] 从工具栏移除一个按钮（按索引）。Explorer 的托盘工具栏只接受删除，
+/// 不接受 TB_INSERTBUTTONW 插回（实测返回 0），因此恢复只能靠重启资源管理器。
+pub const TB_DELETEBUTTON: u32 = 0x0416;
 pub const TB_GETIMAGELIST: u32 = 0x0431; // [RUST-FULL] 取 Explorer 共享 image list
 pub const TBSTATE_HIDDEN: u8 = 0x08;
 // [RUST-FULL] 图标相关
 pub const ILD_NORMAL: u32 = 0x00000000;
 pub const DI_NORMAL: u32 = 0x0003; // DrawIconEx: 使用掩码并按 alpha 绘制
 pub const IMAGE_ICON: u32 = 1;
+/// [ICON-FIX] 从文件加载图标（配合 IMAGE_ICON 使用）。
+pub const LR_LOADFROMFILE: u32 = 0x0010;
+/// [TRAY-FIX] 点窗口 × 时用 SW_HIDE 隐藏到托盘，而不是销毁窗口。
+pub const SW_HIDE: i32 = 0;
 pub const BM_SETIMAGE: u32 = 0x00F7;
+
+// [RULE-GRID] 按进程名取图标所需的快照常量与结构
+pub const TH32CS_SNAPPROCESS: u32 = 0x00000002;
+pub const INVALID_HANDLE_VALUE: HANDLE = -1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PROCESSENTRY32W {
+    pub dw_size: u32,
+    pub cnt_usage: u32,
+    pub process_id: u32,
+    pub default_heap_id: u32,
+    pub module_id: u32,
+    pub cnt_threads: i32,
+    pub owner_process_id: u32,
+    pub base_priority: i32,
+    pub flags: u32,
+    pub sz_exe_file: [u16; 260],
+}
+impl Default for PROCESSENTRY32W {
+    fn default() -> Self {
+        unsafe { std::mem::zeroed() }
+    }
+}
 
 // 进程权限
 pub const PROCESS_VM_OPERATION: u32 = 0x0008;
@@ -306,6 +343,8 @@ extern "system" {
     pub fn GetClassNameW(hwnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
     pub fn GetWindowThreadProcessId(hwnd: HWND, lpdw_process_id: *mut u32) -> u32;
     pub fn IsWindow(hwnd: HWND) -> BOOL;
+    pub fn IsWindowVisible(hwnd: HWND) -> BOOL;
+    pub fn RegisterWindowMessageW(lp_string: *const u16) -> u32;
     pub fn SendMessageW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
     pub fn BeginPaint(hwnd: HWND, lp_paint: *mut PAINTSTRUCT) -> HDC;
     pub fn EndPaint(hwnd: HWND, lp_paint: *const PAINTSTRUCT) -> BOOL;
@@ -340,8 +379,13 @@ extern "system" {
     pub fn SetTimer(hwnd: HWND, n_id_event: usize, u_elapse: u32, lp_timer_proc: Option<unsafe extern "system" fn(HWND, u32, usize, u32)>) -> usize;
     pub fn KillTimer(hwnd: HWND, n_id_event: usize) -> BOOL;
     pub fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const u16) -> HICON;
+    /// [ICON-FIX] 从文件加载图标：LoadImageW(0, 路径, IMAGE_ICON, 0, 0, LR_LOADFROMFILE)。
+    pub fn LoadImageW(h_instance: HINSTANCE, lp_name: *const u16, u_type: u32, cx: i32, cy: i32, fu_load: u32) -> HANDLE;
     pub fn LoadCursorW(h_instance: HINSTANCE, lp_cursor_name: *const u16) -> HCURSOR;
     pub fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
+    pub fn SetProcessDpiAwarenessContext(context: DPI_AWARENESS_CONTEXT) -> BOOL;
+    pub fn SetProcessDPIAware() -> BOOL;
+    pub fn GetDpiForSystem() -> u32;
     pub fn CreatePopupMenu() -> HMENU;
     pub fn AppendMenuW(h_menu: HMENU, u_flags: u32, u_id_new_item: usize, lp_new_item: *const u16) -> BOOL;
     pub fn TrackPopupMenu(h_menu: HMENU, u_flags: u32, x: i32, y: i32, n_reserved: i32, hwnd: HWND, lp_rect: *const RECT) -> BOOL;
@@ -350,6 +394,7 @@ extern "system" {
     pub fn SetWindowPos(hwnd: HWND, hwnd_insert_after: HWND, x: i32, y: i32, cx: i32, cy: i32, u_flags: u32) -> BOOL;
     pub fn GetDlgItem(h_dlg: HWND, n_id_dlg_item: i32) -> HWND;
     pub fn SetWindowTextW(h_wnd: HWND, lp_string: *const u16) -> BOOL;
+    pub fn EnableWindow(h_wnd: HWND, b_enable: BOOL) -> BOOL;
     pub fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
     pub fn CheckDlgButton(h_dlg: HWND, n_id_button: i32, u_check: u32) -> BOOL;
     pub fn IsDlgButtonChecked(h_dlg: HWND, n_id_button: i32) -> u32;
@@ -382,6 +427,10 @@ extern "system" {
     pub fn ReadProcessMemory(h_process: HANDLE, lp_base_address: *const c_void, lp_buffer: *mut c_void, n_size: usize, lp_number_of_bytes_read: *mut usize) -> BOOL;
     pub fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: u32, lp_exe_name: *mut u16, lpdw_size: *mut u32) -> BOOL;
     pub fn GetModuleHandleW(lp_module_name: *const u16) -> HINSTANCE;
+    // [RULE-GRID] 只读快照：按规则里的进程名找可执行文件图标
+    pub fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> HANDLE;
+    pub fn Process32FirstW(h_snapshot: HANDLE, lp_process_entry: *mut PROCESSENTRY32W) -> BOOL;
+    pub fn Process32NextW(h_snapshot: HANDLE, lp_process_entry: *mut PROCESSENTRY32W) -> BOOL;
 }
 
 #[link(name = "gdi32")]

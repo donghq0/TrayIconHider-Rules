@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics; // [RULE-GRID] 规则项按进程名兜底取图标
 using System.Drawing;
 using System.IO; // [CHANGE][规则持久化] 用于从进程路径中提取文件名作为规则备注
 using System.Linq;
@@ -33,6 +34,7 @@ internal static class NativeTray
     private const uint TB_GETBUTTON = 0x0417;
     private const uint TB_GETBUTTONTEXTW = 0x044B;
     private const uint TB_HIDEBUTTON = 0x0404;
+    private const uint TB_DELETEBUTTON = 0x0416;
     private const uint TB_AUTOSIZE = 0x0421;
     private const uint TB_GETIMAGELIST = 0x0431;
     private const byte TBSTATE_HIDDEN = 0x08;
@@ -129,12 +131,131 @@ internal static class NativeTray
         if (result == IntPtr.Zero)
             return false;
 
-        // Ask Explorer to recalculate the button itself and repaint it. The
-        // separate overflow-popup orientation remains Explorer-owned.
-        SendMessage(button.Toolbar, TB_AUTOSIZE, IntPtr.Zero, IntPtr.Zero);
+        // [DEL-FIX] 展开区打开后网格已由 Explorer 算好；额外 TB_AUTOSIZE 属于多余
+        // 的重新布局请求，保持原网格即可。任务栏区仍需要重算。
+        if (!IsOverflowButton(button))
+            SendMessage(button.Toolbar, TB_AUTOSIZE, IntPtr.Zero, IntPtr.Zero);
         InvalidateRect(button.Toolbar, IntPtr.Zero, true);
         UpdateWindow(button.Toolbar);
         return true;
+    }
+
+    // [DEL-FIX] 展开区按钮必须从工具栏删除，而不是只设置隐藏位。
+    // 原因：隐藏位会让 Explorer 下次打开展开区时按“可见数量”重新计算网格，
+    // 实测 9 个隐藏 5 个会变成 4 行 × 1 列；删除后 Explorer 按剩余数量计算，
+    // 排版与自然状态一致且不留空白。
+    public static bool DeleteButton(TrayButton button)
+    {
+        if (!IsWindow(button.Toolbar))
+            return false;
+
+        int index = FindButtonIndex(button.Toolbar, button.CommandId);
+        if (index < 0)
+            return false;
+
+        // 每次删除前重新按 command_id 定位，避免 Explorer 重建工具栏导致索引错位误删。
+        return SendMessage(button.Toolbar, TB_DELETEBUTTON, new IntPtr(index), IntPtr.Zero) != IntPtr.Zero;
+    }
+
+    private static int FindButtonIndex(IntPtr toolbar, int commandId)
+    {
+        GetWindowThreadProcessId(toolbar, out uint processId);
+        if (processId == 0)
+            return -1;
+
+        IntPtr process = OpenProcess(
+            PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            false, processId);
+        if (process == IntPtr.Zero)
+            return -1;
+
+        int buttonSize = Marshal.SizeOf<TBBUTTON64>();
+        IntPtr remote = VirtualAllocEx(
+            process, IntPtr.Zero, new UIntPtr((uint)buttonSize),
+            MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (remote == IntPtr.Zero)
+        {
+            CloseHandle(process);
+            return -1;
+        }
+
+        int found = -1;
+        try
+        {
+            int count = SendMessage(toolbar, TB_BUTTONCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
+            count = Math.Max(0, Math.Min(count, 512));
+            byte[] bytes = new byte[buttonSize];
+            for (int index = 0; index < count; index++)
+            {
+                if (SendMessage(toolbar, TB_GETBUTTON, new IntPtr(index), remote) == IntPtr.Zero)
+                    continue;
+                if (!ReadProcessMemory(process, remote, bytes, bytes.Length, out _))
+                    continue;
+                TBBUTTON64 nativeButton = BytesToStructure<TBBUTTON64>(bytes);
+                if (nativeButton.idCommand == commandId)
+                {
+                    found = index;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            VirtualFreeEx(process, remote, UIntPtr.Zero, MEM_RELEASE);
+            CloseHandle(process);
+        }
+        return found;
+    }
+
+    // [DEL-FIX] 重启 explorer.exe；只结束系统外壳，不结束其他程序。
+    // 必须强制结束：优雅结束时 Explorer 会保存“按钮已移除”状态，重启后图标回不来。
+    public static bool RestartExplorer()
+    {
+        try
+        {
+            using var kill = Process.Start(new ProcessStartInfo("taskkill.exe", "/F /IM explorer.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            kill?.WaitForExit(10000);
+        }
+        catch
+        {
+            // taskkill 失败也继续尝试等待/兜底启动。
+        }
+
+        System.Threading.Thread.Sleep(1500);
+        if (FindWindow("Shell_TrayWnd", null) == IntPtr.Zero)
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); }
+            catch { /* 系统通常会自动拉起 explorer */ }
+        }
+
+        for (int i = 0; i < 60; i++)
+        {
+            System.Threading.Thread.Sleep(250);
+            if (FindWindow("Shell_TrayWnd", null) != IntPtr.Zero)
+            {
+                // 窗口回来了，但各程序重新注册托盘图标还需要几秒。
+                System.Threading.Thread.Sleep(4000);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // [DEL-FIX] 展开区（NotifyIconOverflowWindow）是否当前可见。
+    public static bool OverflowVisible()
+    {
+        IntPtr overflow = FindWindow("NotifyIconOverflowWindow", null);
+        return overflow != IntPtr.Zero && IsWindowVisible(overflow);
+    }
+
+    public static bool IsOverflowButton(TrayButton button)
+    {
+        return button.Area.StartsWith("^", StringComparison.Ordinal);
     }
 
     public static Icon TryGetIcon(TrayButton button)
@@ -187,6 +308,45 @@ internal static class NativeTray
         {
             DestroyIcon(iconHandle);
         }
+    }
+
+    // [RULE-GRID] 规则图标兜底：按钮已经不在托盘时，按规则保存的进程名
+    // （或规则文字首词，如 NVIDIA）从当前进程列表里找可执行文件图标。
+    public static Icon? TryGetIconByProcessHint(string hint)
+    {
+        if (string.IsNullOrWhiteSpace(hint))
+            return null;
+
+        string wanted = Path.GetFileNameWithoutExtension(hint.Trim());
+        if (string.IsNullOrEmpty(wanted))
+            return null;
+
+        foreach (Process process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    string name = process.ProcessName ?? string.Empty;
+                    if (!name.Equals(wanted, StringComparison.OrdinalIgnoreCase) &&
+                        !name.StartsWith(wanted, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string? path = process.MainModule?.FileName;
+                    if (string.IsNullOrEmpty(path))
+                        continue;
+
+                    Icon? icon = Icon.ExtractAssociatedIcon(path);
+                    if (icon != null)
+                        return icon;
+                }
+                catch
+                {
+                    // 受保护进程可能拒绝读取，继续找下一个候选。
+                }
+            }
+        }
+        return null;
     }
 
     private static Icon TryGetTrayDataIcon(TrayButton button)
@@ -542,6 +702,9 @@ internal static class NativeTray
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool InvalidateRect(

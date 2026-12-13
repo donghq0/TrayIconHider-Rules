@@ -11,8 +11,8 @@ using System.Text.Json.Serialization;
 namespace TrayIconHider
 {
     /// <summary>
-    /// 一条持久化隐藏规则。匹配键沿用程序原有的"区域 + 提示文字"语义；
-    /// 进程名只是备注，不参与匹配，避免进程路径变化导致规则失效。
+    /// 一条持久化隐藏规则。优先按进程名匹配，否则按"区域 + 数字归一化文本"匹配；
+    /// StableKey 只用于本次隐藏跟踪，DedupKey 用于规则去重。
     /// </summary>
     internal sealed class HideRule
     {
@@ -31,6 +31,65 @@ namespace TrayIconHider
         {
             get { return Area + "|" + Text; }
         }
+
+        // [RULE-GRID] 去重键：优先按进程名，其次按数字归一化后的文本。
+        // StableKey 继续用于“本次隐藏”跟踪，DedupKey 用于规则自身去重。
+        [JsonIgnore]
+        public string DedupKey
+        {
+            get
+            {
+                string proc = ProcessName.Trim();
+                if (!string.IsNullOrEmpty(proc))
+                    return Area + "|proc:" + proc.ToLowerInvariant();
+                return Area + "|" + NormalizeText(Text).ToLowerInvariant();
+            }
+        }
+
+        // [RULE-GRID] 把提示文字里的数字串归一化成 #，避免动态数值让规则失效。
+        internal static string NormalizeText(string? text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return string.Empty;
+
+            var sb = new System.Text.StringBuilder(text.Length);
+            bool inDigits = false;
+            foreach (char ch in text.Trim())
+            {
+                if (ch >= '0' && ch <= '9')
+                {
+                    if (!inDigits)
+                    {
+                        sb.Append('#');
+                        inDigits = true;
+                    }
+                }
+                else
+                {
+                    inDigits = false;
+                    sb.Append(ch);
+                }
+            }
+            return sb.ToString();
+        }
+
+        // [RULE-GRID] 严格匹配：进程名优先；否则按归一化文本匹配。
+        // 只有这一处用于真正隐藏图标，避免误隐藏别的按钮。
+        public bool Matches(string area, string text, string processName)
+        {
+            if (!string.Equals(Area, area, StringComparison.Ordinal))
+                return false;
+
+            string ruleProc = ProcessName.Trim();
+            string btnProc = (processName ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(ruleProc) && !string.IsNullOrEmpty(btnProc))
+                return string.Equals(ruleProc, btnProc, StringComparison.OrdinalIgnoreCase);
+
+            string ruleText = NormalizeText(Text);
+            string buttonText = NormalizeText(text);
+            return !string.IsNullOrEmpty(ruleText)
+                && string.Equals(ruleText, buttonText, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -41,6 +100,16 @@ namespace TrayIconHider
         // [CHANGE] 退出程序时是否恢复本次隐藏。默认 true 保持原行为。
         [JsonPropertyName("restoreOnExit")]
         public bool RestoreOnExit { get; set; } = true;
+
+        // [AUTO-EXIT] 每完成一次隐藏/移除后是否直接退出程序。
+        // 默认 false；开启后由弹窗确认，且自动退出时不会恢复图标或重启 explorer。
+        [JsonPropertyName("exitAfterHide")]
+        public bool ExitAfterHide { get; set; } = false;
+
+        // [MANUAL-RESTART] 退出程序时是否重启资源管理器以恢复展开区图标。
+        // 默认 false：启动/退出都不再打扰用户，需要时点主窗口按钮，或自行勾选。
+        [JsonPropertyName("restartExplorerOnExit")]
+        public bool RestartExplorerOnExit { get; set; } = false;
 
         // [CHANGE] 恢复全部隐藏时是否同时清除持久化规则。默认 false（只恢复、不删规则）。
         [JsonPropertyName("clearRulesOnRestore")]
@@ -77,6 +146,46 @@ namespace TrayIconHider
             get { return Path.Combine(ConfigDirectory, "settings.json"); }
         }
 
+        // [DEL-FIX] 展开区按钮被删除后无法用 TB_INSERTBUTTON 原样插回，只能靠重启
+        // 资源管理器恢复。若程序在恢复前崩溃/被强杀，这些图标会一直缺失，所以写
+        // 一个标记；下次启动时发现它还在，就先重启 explorer 自愈。
+        public static string DeletedMarkerPath
+        {
+            get { return Path.Combine(ConfigDirectory, "deleted-buttons.marker"); }
+        }
+
+        public static void MarkDeleted()
+        {
+            try
+            {
+                Directory.CreateDirectory(ConfigDirectory);
+                File.WriteAllText(DeletedMarkerPath, "1");
+            }
+            catch
+            {
+                // 自愈标记写入失败不应影响本次移除操作。
+            }
+        }
+
+        public static void ClearDeletedMarker()
+        {
+            try
+            {
+                if (File.Exists(DeletedMarkerPath))
+                    File.Delete(DeletedMarkerPath);
+            }
+            catch
+            {
+                // 标记残留最多导致下次多重启一次 explorer，不影响图标本身。
+            }
+        }
+
+        public static bool HasStaleDeletedMarker()
+        {
+            try { return File.Exists(DeletedMarkerPath); }
+            catch { return false; }
+        }
+
         public static IReadOnlyList<HideRule> LoadRules()
         {
             try
@@ -89,10 +198,13 @@ namespace TrayIconHider
                 if (rules == null)
                     return Array.Empty<HideRule>();
 
-                // [CHANGE] 过滤掉没有提示文字的残缺规则，保持"保守跳过无名称按钮"的原有策略。
+                // [RULE-GRID] 有文本或有进程名就保留；按 DedupKey 全量去重，
+                // 合并“仅数值不同”和“同一进程多条”的重复规则。
                 return rules
-                    .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Text))
-                    .GroupBy(r => r.StableKey, StringComparer.Ordinal)
+                    .Where(r => r != null &&
+                                (!string.IsNullOrWhiteSpace(r.Text) ||
+                                 !string.IsNullOrWhiteSpace(r.ProcessName)))
+                    .GroupBy(r => r.DedupKey, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.First())
                     .ToList();
             }

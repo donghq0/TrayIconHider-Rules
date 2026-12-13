@@ -28,7 +28,8 @@ impl TrayButton {
         if self.text.trim().is_empty() {
             format!("(未提供名称，按钮 ID {})", self.command_id)
         } else {
-            self.text.clone()
+            // [RULE-GRID] 网格是单行绘制，提示文字里的换行改成空格，避免出现小方块。
+            self.text.replace(['\r', '\n'], " ")
         }
     }
 }
@@ -200,6 +201,56 @@ pub fn get_icon(button: &TrayButton) -> HICON {
     0
 }
 
+/// [RULE-GRID] 规则里的图标可能已经不在托盘（按钮被删除/程序重启），
+/// 此时按规则保存的进程名从只读进程快照里找到可执行文件，提取它的图标。
+/// 返回 0 表示找不到；非 0 句柄由调用方负责 DestroyIcon。
+pub fn icon_from_process_name(process_name: &str) -> HICON {
+    let wanted = process_name.trim();
+    if wanted.is_empty() {
+        return 0;
+    }
+    let wanted_lower = wanted.to_ascii_lowercase();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE || snapshot == 0 {
+            return 0;
+        }
+        let mut entry = PROCESSENTRY32W::default();
+        entry.dw_size = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut path = String::new();
+        if Process32FirstW(snapshot, &mut entry) != FALSE {
+            loop {
+                let exe = from_wide(&entry.sz_exe_file);
+                if let Some(file_name) = std::path::Path::new(&exe).file_name() {
+                    let name = file_name.to_string_lossy();
+                    // [RULE-GRID] 规则里的进程名可能与真实进程略有差异
+                    // （如 argus-admin.exe / NVIDIA 设置），允许前缀匹配兜底。
+                    if name.eq_ignore_ascii_case(wanted)
+                        || name.to_ascii_lowercase().starts_with(&wanted_lower)
+                    {
+                        path = exe;
+                        break;
+                    }
+                }
+                if Process32NextW(snapshot, &mut entry) == FALSE {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+        if path.is_empty() {
+            return 0;
+        }
+        let file = wide(&path);
+        let mut large: HICON = 0;
+        if ExtractIconExW(file.as_ptr(), 0, &mut large, ptr::null_mut(), 1) > 0 {
+            large
+        } else {
+            0
+        }
+    }
+}
+
 fn read_button_text(toolbar: HWND, process: HANDLE, remote: *mut std::ffi::c_void, id: i32) -> String {
     unsafe {
         let len = SendMessageW(toolbar, TB_GETBUTTONTEXTW, id as WPARAM, remote as LPARAM) as i32;
@@ -318,7 +369,128 @@ pub fn is_vertical_taskbar() -> bool {
     false
 }
 
+/// [DEL-FIX] 在工具栏里按 command_id 找到按钮当前的索引。
+///
+/// Explorer 删除按钮时会重建工具栏，索引会错位（实测误删过 ToDesk / DirectLook），
+/// 因此每次删除前都必须重新按 command_id 定位，绝不能沿用旧的索引。
+fn find_button_index(toolbar: HWND, command_id: i32) -> Option<i32> {
+    let pid = window_pid(toolbar);
+    if pid == 0 {
+        return None;
+    }
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_LIMITED_INFORMATION,
+            FALSE,
+            pid,
+        )
+    };
+    if process == 0 {
+        return None;
+    }
+    let button_size = std::mem::size_of::<TBBUTTON64>();
+    let remote = unsafe {
+        VirtualAllocEx(process, ptr::null(), button_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+    };
+    if remote.is_null() {
+        unsafe { CloseHandle(process) };
+        return None;
+    }
+    let mut found = None;
+    unsafe {
+        let count = (SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0) as i32).clamp(0, 512);
+        for index in 0..count {
+            if SendMessageW(toolbar, TB_GETBUTTON, index as WPARAM, remote as LPARAM) == 0 {
+                continue;
+            }
+            let mut bytes = vec![0u8; button_size];
+            if !read_mem(process, remote, &mut bytes) {
+                continue;
+            }
+            let button: TBBUTTON64 = ptr::read_unaligned(bytes.as_ptr() as *const _);
+            if button.id_command == command_id {
+                found = Some(index);
+                break;
+            }
+        }
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        CloseHandle(process);
+    }
+    found
+}
+
+/// [DEL-FIX] 从展开区工具栏中删除一个按钮（仅用于展开区）。
+///
+/// 为什么删除而不是设隐藏位：`TB_HIDEBUTTON` 会让 Explorer 在下次打开展开区时
+/// 按「可见数量」重算网格，实测 9 个隐藏 5 个会变成 4 行 × 1 列的竖条；
+/// 删除按钮后 Explorer 按剩余数量计算，排版与自然状态完全一致（实测 4 个 → 2 行 × 2 列）。
+///
+/// 代价：Explorer 的托盘工具栏不接受 `TB_INSERTBUTTONW`（实测返回 0），
+/// 因此删除后只能靠重启资源管理器恢复 —— 各程序会重新注册自己的图标。
+pub fn delete_button(button: &TrayButton) -> bool {
+    unsafe {
+        if IsWindow(button.toolbar) == FALSE {
+            return false;
+        }
+        let Some(index) = find_button_index(button.toolbar, button.command_id) else {
+            return false;
+        };
+        // 删除前再确认一次：索引处的按钮必须仍是同一个 command_id。
+        SendMessageW(button.toolbar, TB_DELETEBUTTON, index as WPARAM, 0) != 0
+    }
+}
+
+/// [DEL-FIX] 重启资源管理器（shell），用于恢复被删除的托盘按钮。
+///
+/// 只重启 explorer.exe 这一个系统外壳进程，不结束任何其他程序。
+/// 重启后所有托盘程序会重新注册图标（实测：删掉 3 个按钮 → 重启 → 8 个图标全部回来）。
+/// 桌面图标会重载，任务栏闪一下，约 3–5 秒，不丢失数据。
+pub fn restart_explorer() -> bool {
+    use std::process::Command;
+    // [DEL-FIX] 必须强制结束（/F）。
+    // 实测：优雅结束（不带 /F）时 Explorer 会把「按钮已移除」的状态保存下来，
+    // 重启后被删的图标不会回来（实测只剩 4 个）；强制结束则所有程序重新注册图标，
+    // 8 个全部恢复。因此这里只用 /F。
+    let _ = Command::new("taskkill").args(["/F", "/IM", "explorer.exe"]).output();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // Explorer 被结束后系统通常会自动拉起；这里兜底再启动一次。
+    if unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), ptr::null()) } == NULL {
+        let _ = Command::new("explorer.exe").spawn();
+    }
+    // 等待任务栏重新就绪，最多约 15 秒。
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), ptr::null()) } != NULL {
+            // 任务栏窗口回来了，但各程序重新注册图标还需要几秒。
+            std::thread::sleep(std::time::Duration::from_millis(4000));
+            return true;
+        }
+    }
+    false
+}
+
+/// 展开区（NotifyIconOverflowWindow）当前是否处于打开（可见）状态。
+///
+/// [LAYOUT-FIX] 这是排版修复的关键：Explorer 只在展开区「打开」的那一刻按自然图标数量
+/// 计算网格；打开之后再改隐藏位，网格不会重算，因此排版保持自然。
+/// 反之若在展开区关闭时改隐藏位，下次打开时 Explorer 会按「可见数量」重算，
+/// 得出转置/单列的异常布局（实测：9 个隐藏 5 个 → 4 行 × 1 列的竖条）。
+pub fn overflow_visible() -> bool {
+    unsafe {
+        let overflow = FindWindowW(wide("NotifyIconOverflowWindow").as_ptr(), ptr::null());
+        overflow != NULL && IsWindowVisible(overflow) != FALSE
+    }
+}
+
+/// 判断按钮是否属于展开区工具栏。
+pub fn is_overflow_button(button: &TrayButton) -> bool {
+    button.area.starts_with('^')
+}
+
 /// 只改变工具栏按钮的隐藏状态位，不接触目标进程。
+///
+/// [LAYOUT-FIX] 展开区按钮不再发送 TB_AUTOSIZE：展开区打开后网格已经由 Explorer 算好，
+/// 强制 autosize 属于多余的重新布局请求，保持原网格即可。
 pub fn set_hidden(button: &TrayButton, hidden: bool) -> bool {
     unsafe {
         if IsWindow(button.toolbar) == FALSE {
@@ -333,7 +505,9 @@ pub fn set_hidden(button: &TrayButton, hidden: bool) -> bool {
         if result == 0 {
             return false;
         }
-        SendMessageW(button.toolbar, TB_AUTOSIZE, 0, 0);
+        if !is_overflow_button(button) {
+            SendMessageW(button.toolbar, TB_AUTOSIZE, 0, 0);
+        }
         InvalidateRect(button.toolbar, ptr::null(), TRUE);
         UpdateWindow(button.toolbar);
         true

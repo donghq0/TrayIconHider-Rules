@@ -14,6 +14,17 @@ mod ui;
 mod win32; // [RUST] 手写 Win32 FFI 声明
 
 fn main() {
+    // [DPI] WinForms 版按物理像素布局；这里显式声明 DPI 感知，避免系统把 820×600
+    // 的窗口放大成 1230×900，导致按钮行和图标网格错位。
+    unsafe {
+        if win32::SetProcessDpiAwarenessContext(
+            win32::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ) == 0
+        {
+            let _ = win32::SetProcessDPIAware();
+        }
+    }
+
     if let Err(e) = ui::run() {
         // [RUST-FIX] GUI 子系统无控制台，用消息框把启动失败原因显示出来，避免静默退出。
         let text = win32::wide(&format!("TrayIconHider-Rules (Rust) 启动失败：\n\n{}", e));

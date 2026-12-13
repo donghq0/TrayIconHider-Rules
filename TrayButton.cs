@@ -49,7 +49,7 @@ namespace TrayIconHider
         public string Text { get; private set; }
         public bool IsHidden { get; private set; }
 
-        // [CHANGE][规则持久化] 拥有者进程名（可能为空）。仅做备注，不参与规则匹配。
+        // [RULE-GRID] 拥有者进程名（可能为空）。规则优先按它匹配，文本兜底。
         public string ProcessName { get; private set; }
 
         public string DisplayText

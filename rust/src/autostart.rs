@@ -85,6 +85,20 @@ pub fn shortcut_exists() -> bool {
     shortcut_path().map(|p| p.exists()).unwrap_or(false)
 }
 
+/// [AUTO-EXIT] 确认弹窗里展示给用户的启动快捷方式完整路径。
+pub fn shortcut_path_display() -> String {
+    shortcut_path()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// [AUTO-EXIT] 当前 exe 的完整路径，用于确认弹窗告诉用户以后从哪里重新打开。
+pub fn executable_path_display() -> String {
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "（无法取得程序路径）".to_string())
+}
+
 /// [RUST-FULL] 用 COM IShellLinkW 创建指向 exe 的 .lnk 快捷方式。
 unsafe fn create_shortcut(path: &Path, exe: &Path) -> Result<(), String> {
     let hr_init = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);

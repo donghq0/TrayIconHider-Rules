@@ -1,0 +1,16 @@
+[package]
+name = "trayiconhider-launcher"
+version = "1.0.0"
+edition = "2021"
+authors = ["donghq0"]
+description = "TrayIconHider-Rules 智能启动器：检测 .NET 8 桌面运行时，有则启动内嵌的轻量框架依赖版，无则引导下载。"
+
+[[bin]]
+name = "TrayIconHider-Launcher"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
